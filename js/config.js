@@ -19,7 +19,7 @@ Shared by all JavaScript files
 // const API_BASE_URL = "http://localhost:5000/api";
 
 // AWS EC2 Development
-const API_BASE_URL = "http://34.205.29.20:5000/api";
+const API_BASE_URL = "http://32.193.195.202:5000/api";
 
 // Production Example
 // const API_BASE_URL = "https://api.streamnest.com/api";
