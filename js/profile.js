@@ -5,13 +5,13 @@ profile.js
 ====================================================
 */
 
-"use strict";
+'use strict';
 
-document.addEventListener("DOMContentLoaded", initializeProfile);
+document.addEventListener('DOMContentLoaded', initializeProfile);
 
 /*
 ====================================================
-Initialize Profile
+Initialize
 ====================================================
 */
 
@@ -19,173 +19,220 @@ async function initializeProfile() {
 
     redirectIfNotLoggedIn();
 
-    loadProfile();
+    await loadProfileFromAPI();
 
     setupProfileForm();
 
+    setupPhotoUpload();
+
+    setupLogout();
+
 }
 
 /*
 ====================================================
-Load Profile
+Load Profile From API
 ====================================================
 */
 
-function loadProfile() {
+async function loadProfileFromAPI() {
 
-    const user = getCurrentUser();
+    try {
 
-    if (!user) return;
+        const data = await apiRequest('/users/me', 'GET');
 
-    /*
-    ----------------------------------------------
-    Sidebar
-    ----------------------------------------------
-    */
+        const user = data.user;
 
-    document.getElementById("profileName").textContent =
-        user.fullname;
+        // Save updated user locally
+        saveCurrentUser(user);
 
-    document.getElementById("profileRole").textContent =
-        "Creator";
+        // Sidebar
+        const sidebarName  = document.getElementById('sidebarProfileName');
+        const sidebarType  = document.getElementById('sidebarAccountType');
+        const sidebarImg   = document.getElementById('sidebarProfileImage');
 
-    /*
-    ----------------------------------------------
-    Main Profile
-    ----------------------------------------------
-    */
+        if (sidebarName) sidebarName.textContent = user.fullname;
+        if (sidebarType) sidebarType.textContent  = user.account_type || 'Creator';
+        if (sidebarImg && user.profile_photo) {
+            sidebarImg.src = user.profile_photo;
+        }
 
-    document.getElementById("displayFullname").value =
-        user.fullname || "";
+        // Profile picture
+        const profileImg = document.getElementById('profileImage');
+        if (profileImg && user.profile_photo) {
+            profileImg.src = user.profile_photo;
+        }
 
-    document.getElementById("displayUsername").value =
-        user.username || "";
+        // Form fields
+        setField('fullname',    user.fullname);
+        setField('username',    user.username);
+        setField('email',       user.email);
+        setField('phone',       user.phone);
+        setField('bio',         user.bio);
+        setField('country',     user.country);
+        setField('accountType', user.account_type || 'Creator');
+        setField('memberSince', user.created_at
+            ? new Date(user.created_at).toLocaleDateString('en-US', {
+                year: 'numeric', month: 'long', day: 'numeric'
+              })
+            : '');
 
-    document.getElementById("displayEmail").value =
-        user.email || "";
-
+    } catch (error) {
+        console.error('Load profile error:', error.message);
+    }
 }
 
 /*
 ====================================================
-Update Profile
+Helper — Set Field Value Safely
+====================================================
+*/
+
+function setField(id, value) {
+    const el = document.getElementById(id);
+    if (el) el.value = value || '';
+}
+
+/*
+====================================================
+Profile Form — Save Changes
 ====================================================
 */
 
 function setupProfileForm() {
 
-    const profileForm = document.getElementById("profileForm");
-
+    const profileForm = document.getElementById('profileForm');
     if (!profileForm) return;
 
-    profileForm.addEventListener(
+    profileForm.addEventListener('submit', async (event) => {
 
-        "submit",
+        event.preventDefault();
 
-        updateProfile
+        const saveButton = document.getElementById('saveProfileButton');
 
-    );
+        try {
 
-}
+            setButtonLoading(
+                saveButton,
+                '<i class="fa-solid fa-spinner fa-spin"></i> Saving...'
+            );
 
-async function updateProfile(event) {
+            const fullname = document.getElementById('fullname').value.trim();
+            const username = document.getElementById('username').value.trim();
+            const bio      = document.getElementById('bio')     ? document.getElementById('bio').value.trim()     : '';
+            const phone    = document.getElementById('phone')   ? document.getElementById('phone').value.trim()   : '';
+            const country  = document.getElementById('country') ? document.getElementById('country').value.trim() : '';
 
-    event.preventDefault();
-
-    const saveButton = document.querySelector(
-
-        "#profileForm button[type='submit']"
-
-    );
-
-    try {
-
-        setButtonLoading(
-
-            saveButton,
-
-            '<i class="fa-solid fa-spinner fa-spin"></i> Saving...'
-
-        );
-
-        const fullname = document
-            .getElementById("displayFullname")
-            .value
-            .trim();
-
-        const username = document
-            .getElementById("displayUsername")
-            .value
-            .trim();
-
-        const email = document
-            .getElementById("displayEmail")
-            .value
-            .trim();
-
-        /*
-        ============================================
-        FUTURE API
-
-        PUT /api/users/me
-
-        await apiRequest(
-
-            "/users/me",
-
-            "PUT",
-
-            {
-
+            const data = await apiRequest('/users/me', 'PUT', {
                 fullname,
                 username,
-                email
+                bio,
+                phone,
+                country
+            });
 
+            saveCurrentUser(data.user);
+
+            showMessage('profileMessage', 'Profile updated successfully.');
+
+        } catch (error) {
+
+            showMessage('profileMessage', error.message, 'error');
+
+        } finally {
+
+            resetButton(saveButton);
+
+        }
+    });
+}
+
+/*
+====================================================
+Profile Photo Upload
+====================================================
+*/
+
+function setupPhotoUpload() {
+
+    const changePhotoButton = document.getElementById('changePhotoButton');
+    const profilePhotoInput = document.getElementById('profilePhoto');
+    const profileImage      = document.getElementById('profileImage');
+
+    if (!changePhotoButton || !profilePhotoInput) return;
+
+    // Click button → trigger hidden file input
+    changePhotoButton.addEventListener('click', () => {
+        profilePhotoInput.click();
+    });
+
+    // File selected → preview + upload
+    profilePhotoInput.addEventListener('change', async (event) => {
+
+        const file = event.target.files[0];
+        if (!file) return;
+
+        // Show instant preview before upload
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            if (profileImage) profileImage.src = e.target.result;
+            const sidebarImg = document.getElementById('sidebarProfileImage');
+            if (sidebarImg) sidebarImg.src = e.target.result;
+        };
+        reader.readAsDataURL(file);
+
+        // Upload to S3 via backend
+        try {
+
+            setButtonLoading(
+                changePhotoButton,
+                '<i class="fa-solid fa-spinner fa-spin"></i> Uploading...'
+            );
+
+            const formData = new FormData();
+            formData.append('profilePhoto', file);
+
+            const token = getToken();
+
+            const response = await fetch(
+                CONFIG.API_BASE_URL + '/users/me/photo',
+                {
+                    method: 'POST',
+                    headers: { 'Authorization': `Bearer ${token}` },
+                    body: formData
+                }
+            );
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(data.message || 'Upload failed.');
             }
 
-        );
+            // Update profile image with S3 URL
+            if (profileImage) profileImage.src = data.photo_url;
+            const sidebarImg = document.getElementById('sidebarProfileImage');
+            if (sidebarImg) sidebarImg.src = data.photo_url;
 
-        ============================================
-        */
+            // Update local user
+            const user = getCurrentUser();
+            if (user) {
+                user.profile_photo = data.photo_url;
+                saveCurrentUser(user);
+            }
 
-        const user = getCurrentUser();
+            showMessage('profileMessage', 'Profile photo updated successfully.');
 
-        user.fullname = fullname;
-        user.username = username;
-        user.email = email;
+        } catch (error) {
 
-        saveCurrentUser(user);
+            showMessage('profileMessage', error.message, 'error');
 
-        showMessage(
+        } finally {
 
-            "profileMessage",
+            resetButton(changePhotoButton);
 
-            "Profile updated successfully."
-
-        );
-
-    }
-
-    catch (error) {
-
-        showMessage(
-
-            "profileMessage",
-
-            error.message,
-
-            "error"
-
-        );
-
-    }
-
-    finally {
-
-        resetButton(saveButton);
-
-    }
-
+        }
+    });
 }
 
 /*
@@ -194,26 +241,14 @@ Logout
 ====================================================
 */
 
-const logoutButton = document.getElementById(
+function setupLogout() {
 
-    "logoutButton"
+    const logoutButton = document.getElementById('logoutButton');
 
-);
-
-if (logoutButton) {
-
-    logoutButton.addEventListener(
-
-        "click",
-
-        function(event) {
-
+    if (logoutButton) {
+        logoutButton.addEventListener('click', (event) => {
             event.preventDefault();
-
             logout();
-
-        }
-
-    );
-
+        });
+    }
 }
